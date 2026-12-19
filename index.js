@@ -16,8 +16,8 @@
       Умова: видиме посилання на NEPTUN (є внизу віджета).
    2) Ubilling — https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi :
       лише тривоги по областях; сам зводить кілька незалежних джерел.
-      У Settings → Data можна обрати: Auto (NEPTUN, а якщо мовчить — Ubilling),
-      NEPTUN, Ubilling, Klymenko або JAAM (останні два теж через Ubilling).
+      У Settings → Data можна обрати: «NEPTUN + Ubilling» (за замовчуванням: тривога,
+      якщо її бачить будь-яке джерело), лише NEPTUN або лише Ubilling.
 
    НАЛАШТУВАННЯ І КЛІКИ
    • Годинник — історія, повзунки — налаштування. Кліки працюють, лише якщо в
@@ -100,13 +100,15 @@ config: {
   lang: 'en',               // 'en' | 'uk'
   appearance: 'dark',       // 'dark' (чорне скло) | 'light' | 'auto' (як система)
   palette: 'ember',         // 'ember' | 'classic'
-  levelMode: 'type',        // 'type': жовтий = БпЛА, червоний = ракети/офіційна тривога; 'red': завжди червоний
+  levelMode: 'status',      // 'status': фарбуємо лише ОФІЦІЙНУ тривогу (область/район залито, коли тривогу оголошено); 'type': ще й колір за типом цілей
+  threatZones: false,       // лише в режимі 'type': підсвічувати зони, де є цілі, але тривогу не оголошено
+  unknownLevel: 'orange',   // лише в режимі 'type': тип тривоги району невідомий (поруч немає цілей): 'orange' | 'red' | 'yellow'
   darkestAfterMin: 360,     // за скільки хвилин тривога стає найтемнішою
   size: 1,                  // 0.8 | 1 | 1.2 | 1.4
   compact: false,           // лише лічильники, без карти
   cats: { drone: true, missile: true, tact: true, strat: true, ad: true, other: true },
   minConfidence: 0,         // NEPTUN: 0 будь-яка | 1 середня | 2 висока
-  alertsSource: 'auto',     // 'auto' | 'neptun' | 'ubilling' | 'klimenko' | 'jaam'
+  alertsSource: 'both',     // 'both' (NEPTUN + Ubilling: тривога, якщо її бачить будь-яке джерело) | 'neptun' | 'ubilling'
   live: true,               // живий потік NEPTUN (WebSocket); false — лише опитування
   districts: true,          // райони: межі та підсвітка (raions.geojson від NEPTUN)
   partial: true,            // штрихувати область, якщо райони недоступні
@@ -316,6 +318,7 @@ render: function () {
 @keyframes uaw-live{50%{box-shadow:0 0 0 4px rgba(50,215,75,.16),0 0 10px var(--dot)}}
 @media (prefers-reduced-motion: reduce){.uaw[data-live="1"] .dot{animation:none}}
 .uaw .reg.al{stroke:rgba(255,255,255,.66);stroke-width:1.15px}
+.uaw .rg.al{stroke:rgba(255,255,255,.72);stroke-width:1.05px}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -432,14 +435,19 @@ createApp: function (domEl) {
     try {
       var saved = JSON.parse(localStorage.getItem(SKEY) || 'null');
       if (!saved) return;
+      if ((saved._v || 1) < 2) { delete saved.levelMode; delete saved.alertsSource; }   // нові значення за замовчуванням: офіційний статус і обидва джерела
       UI_KEYS.forEach(function (k) {
         if (!(k in saved)) return;
         if (k === 'cats') S.cats = Object.assign({}, S.cats, saved.cats); else S[k] = saved[k];
       });
     } catch (e) { /* localStorage недоступний — працюємо зі стартовими значеннями */ }
   })();
+  (function normalizeSettings() {
+    if (S.levelMode !== 'type') S.levelMode = 'status';
+    if (['both', 'neptun', 'ubilling'].indexOf(S.alertsSource) < 0) S.alertsSource = 'both';
+  })();
   function persist() {
-    try { var o = {}; UI_KEYS.forEach(function (k) { o[k] = S[k]; }); localStorage.setItem(SKEY, JSON.stringify(o)); } catch (e) { }
+    try { var o = {}; UI_KEYS.forEach(function (k) { o[k] = S[k]; }); o._v = 2; localStorage.setItem(SKEY, JSON.stringify(o)); } catch (e) { }
   }
 
   // --------------------------------------------------------------------- довідники
@@ -543,8 +551,8 @@ createApp: function (domEl) {
     return ['other', 'diamond'];
   }
   var PAL = {
-    ember: { red: ['#FF5A4D', '#C4223A', '#580E24'], yellow: ['#EDC13A', '#A98717', '#5C4A12'] },
-    classic: { red: ['#FF3B30', '#B3261E', '#5C1512'], yellow: ['#F5CD0A', '#A88A0A', '#574A08'] }
+    ember: { red: ['#FF5A4D', '#C4223A', '#580E24'], yellow: ['#EDC13A', '#A98717', '#5C4A12'], orange: ['#FF9F0A', '#C26A0A', '#6B3A0A'] },
+    classic: { red: ['#FF3B30', '#B3261E', '#5C1512'], yellow: ['#F5CD0A', '#A88A0A', '#574A08'], orange: ['#FF9500', '#B36B00', '#5C3800'] }
   };
 
   // --------------------------------------------------------------------- переклад
@@ -570,9 +578,9 @@ createApp: function (domEl) {
       nStartRed: 'Air raid alert', nStartYellow: 'Threat reported', nStartRaion: 'Air raid in your district', nEndT: 'All clear',
       nNearT: 'Target near {p}', nRegT: 'Reported in {r}', nRaionT: 'Target in your district', testT: 'Test notification',
       testB: 'Notifications work.', eta: 'ETA ~{n} min', heading: 'heading {x}', dirs: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
-      levelMode: 'Alert colors', byType: 'By threat', allRed: 'Always red', thMissile: 'missiles', thDrone: 'drones', nMissile: 'Missile danger', nDrone: 'Drone threat',
+      levelMode: 'Alert colors', byType: 'By threat type', allRed: 'Official status', tThreatZones: 'Threat zones without alert', official: 'Alerts now', nReg: '{n} regions', unknownLevel: 'Unknown type', orange: 'Orange', redC: 'Red', yellowC: 'Yellow', thMissile: 'missiles', thDrone: 'drones', nMissile: 'Missile danger', nDrone: 'Drone threat',
       thMissileIn: '{r}: missile danger', thDroneIn: '{r}: drone threat', frameAgo: 'last frame {n} s ago',
-      levelHint: 'Yellow: drones only. Red: missile danger, or an alert with no known targets. Bright outline: official alert.',
+      levelHint: 'Official status: a district/oblast is filled only when an alert is declared. By threat type: the same areas turn yellow (drones), red (missiles / guided bombs) or orange (type unknown) based on targets.',
       alertStart: '{r}: air raid', alertThreat: '{r}: threat', alertEnd: '{r}: alert ended', tgtNew: '{t} — {l}', tickerEmpty: 'No recent messages', tSiren: 'Test siren', tNear: 'Test approach', stream: 'stream', sLive: 'live', sRetry: 'reconnecting', sOff: 'off', local: 'Local log',
       nHint2: 'The siren is generated by the widget itself; for your own sound set soundUrlAlert / soundUrlNear in config.'
     },
@@ -597,9 +605,9 @@ createApp: function (domEl) {
       nStartRed: 'Повітряна тривога', nStartYellow: 'Загроза', nStartRaion: 'Тривога у вашому районі', nEndT: 'Відбій',
       nNearT: 'Ціль поблизу: {p}', nRegT: 'Повідомлення: {r}', nRaionT: 'Ціль у вашому районі', testT: 'Тестове сповіщення',
       testB: 'Сповіщення працюють.', eta: 'за ~{n} хв', heading: 'курс {x}', dirs: ['Пн', 'ПнСх', 'Сх', 'ПдСх', 'Пд', 'ПдЗх', 'Зх', 'ПнЗх'],
-      levelMode: 'Кольори тривог', byType: 'За загрозою', allRed: 'Завжди червоні', thMissile: 'ракети', thDrone: 'БпЛА', nMissile: 'Ракетна небезпека', nDrone: 'Загроза БпЛА',
+      levelMode: 'Кольори тривог', byType: 'За типом загрози', allRed: 'Офіційний статус', tThreatZones: 'Загроза без тривоги', official: 'Тривоги зараз', nReg: '{n} обл.', unknownLevel: 'Невідомий тип', orange: 'Помаранчевий', redC: 'Червоний', yellowC: 'Жовтий', thMissile: 'ракети', thDrone: 'БпЛА', nMissile: 'Ракетна небезпека', nDrone: 'Загроза БпЛА',
       thMissileIn: '{r}: ракетна небезпека', thDroneIn: '{r}: загроза БпЛА', frameAgo: 'останній кадр {n} с тому',
-      levelHint: 'Жовтий: лише БпЛА. Червоний: ракетна небезпека або тривога без відомих цілей. Яскравий контур: офіційна тривога.',
+      levelHint: 'Офіційний статус: область/район зафарбовується лише коли оголошено тривогу. За типом загрози: ці самі зони стають жовтими (БпЛА), червоними (ракети / КАБ) або помаранчевими (тип невідомий) за цілями.',
       alertStart: '{r}: тривога', alertThreat: '{r}: загроза', alertEnd: '{r}: відбій', tgtNew: '{t} — {l}', tickerEmpty: 'Свіжих повідомлень немає', tSiren: 'Тест сирени', tNear: 'Тест наближення', stream: 'потік', sLive: 'наживо', sRetry: 'перепідключення', sOff: 'вимкнено', local: 'Локальний журнал',
       nHint2: 'Сирену віджет генерує сам; свій звук задайте в config: soundUrlAlert / soundUrlNear.'
     }
@@ -756,7 +764,7 @@ createApp: function (domEl) {
     var out = {};
     Object.keys(by).forEach(function (id) {
       var r = by[id], total = REG[id] ? REG[id][2] : 0;
-      out[id] = { level: 'red', since: isFinite(r.since) ? r.since : 0, full: r.whole || !total || Object.keys(r.keys).length >= total };
+      out[id] = { level: 'red', since: isFinite(r.since) ? r.since : 0, full: r.whole || !total || Object.keys(r.keys).length >= total, whole: !!r.whole };
     });
     return { regions: out, rl: rl };
   }
@@ -774,7 +782,7 @@ createApp: function (domEl) {
       var id = regionId(name); if (!id) return;
       seen[id] = 1;
       if (!firstSeen[id]) firstSeen[id] = Date.now();
-      regions[id] = { level: 'red', since: parseSince(st.changed || st.since || st.started_at) || firstSeen[id], full: true };
+      regions[id] = { level: 'red', since: parseSince(st.changed || st.since || st.started_at) || firstSeen[id], full: true, whole: true };
     });
     Object.keys(firstSeen).forEach(function (id) { if (!seen[id]) delete firstSeen[id]; });
     return { regions: regions, rl: [] };
@@ -871,8 +879,8 @@ createApp: function (domEl) {
     return ['nt', 'na'].some(function (k) { return D.err[k]; }) && !wsLive(now) ? 'warn' : 'live';
   }
   var MARGIN = { x0: -70, x1: 1080, y0: -50, y1: 720 };
-  var ALERT_SRC = ['auto', 'neptun', 'ubilling', 'klimenko', 'jaam'];
-  var SRC_LABEL = { auto: 'Auto', neptun: 'NEPTUN', ubilling: 'Ubilling', klimenko: 'Klymenko', jaam: 'JAAM' };
+  var ALERT_SRC = ['both', 'neptun', 'ubilling'];
+  var SRC_LABEL = { both: 'NEPTUN + Ubilling', neptun: 'NEPTUN', ubilling: 'Ubilling' };
   // ППО: прямого поля в NEPTUN немає, тому беремо з текстів повідомлень («працює ППО по Одещині») за останні 15 хв
   var AD_WORDS = /ппо|протиповітр/, AD_ACT = /працю|робот|відпрацю|збит|збил|збив|знищ|відбив|відбит|перехопл/;
   function regionsInText(t) {
@@ -890,34 +898,106 @@ createApp: function (domEl) {
     });
     return Object.keys(res);
   }
+  // Офіційна тривога береться лише з джерел тривог (NEPTUN, Ubilling), а не з цілей.
+  // «Обидва»: область у тривозі, якщо її бачить будь-яке джерело; райони й час початку: з NEPTUN (докладніший), Ubilling доповнює.
+  function minPos(a, b) { return a && b ? Math.min(a, b) : (a || b || 0); }
+  function mergeOfficial(a, b) {
+    var regions = {};
+    Object.keys(b.regions).forEach(function (id) { regions[id] = b.regions[id]; });
+    Object.keys(a.regions).forEach(function (id) {
+      var x = a.regions[id], y = b.regions[id];
+      regions[id] = y ? Object.assign({}, x, { since: minPos(x.since, y.since) }) : x;
+    });
+    return { regions: regions, rl: a.rl || [] };
+  }
   function pickAlerts(now) {
-    var src = S.alertsSource, ubOk = fresh('ub', now), naOk = fresh('na', now);
-    if (src === 'neptun') return naOk ? 'na' : null;
-    if (src === 'ubilling') return ubOk ? 'ub' : null;
-    if (src === 'klimenko' || src === 'jaam') return D.altSrc === src && fresh('alt', now) ? 'alt' : null;
-    return naOk ? 'na' : (ubOk ? 'ub' : null);              // auto: NEPTUN, а якщо він мовчить — Ubilling
+    var src = S.alertsSource, lim = S.staleAfterSec * 1000;
+    var na = fresh('na', now), ub = fresh('ub', now);                       // відповідали за останні 120 с
+    var naNew = na && now - D.ok.na < lim, ubNew = ub && now - D.ok.ub < lim;   // …і за останні 45 с
+    if (src === 'neptun') return na ? 'na' : null;
+    if (src === 'ubilling') return ub ? 'ub' : null;
+    // до об'єднання беремо лише «живі» джерела: застарілі дані мовчазного джерела не повинні утримувати вже скінчену тривогу
+    if (naNew && ubNew) { D.mix = mergeOfficial(D.na, D.ub); return 'mix'; }
+    if (naNew) return 'na';
+    if (ubNew) return 'ub';
+    if (na && ub) return D.ok.na >= D.ok.ub ? 'na' : 'ub';                  // обоє «старі»: довіряємо свіжішому
+    return na ? 'na' : (ub ? 'ub' : null);
   }
   // Рівень області: жовтий — лише дрони, червоний — ракетна небезпека (крилаті/балістика/КАБ/стратегічна авіація)
   // або офіційна тривога без відомих цілей. levelMode 'red' вимикає розрізнення. Темнішає за тривалістю ЦІЄЇ загрози.
   var TS = {};
   function regionAtLL(lat, lon) { try { var xy = project(lat, lon); return regionAt(xy[0], xy[1]); } catch (e) { return ''; } }
   function composeRegions(official, thr, now) {
-    var out = {}, ids = {};
+    var out = {}, ids = {}, typed = S.levelMode === 'type';
     Object.keys(official).forEach(function (id) { ids[id] = 1; });
-    Object.keys(thr).forEach(function (id) { ids[id] = 1; });
+    if (typed && S.threatZones) Object.keys(thr).forEach(function (id) { ids[id] = 1; });   // «загроза без тривоги» лише за бажанням
     Object.keys(ids).forEach(function (id) {
-      var a = official[id], t = thr[id] || {}, th = t.missile ? 'missile' : (t.drone ? 'drone' : ''), level, since;
+      var a = official[id], t = (typed ? thr[id] : null) || {}, th = t.missile ? 'missile' : (t.drone ? 'drone' : ''), level, since;
       if (th) { var f = TS[id + '|' + th] || (TS[id + '|' + th] = { t0: now }); f.seen = now; }
-      if (S.levelMode === 'red') { level = 'red'; since = a ? a.since : TS[id + '|' + th].t0; }
+      if (!typed) { level = 'red'; since = a.since; }
       else if (th) { level = th === 'missile' ? 'red' : 'yellow'; since = TS[id + '|' + th].t0; }
-      else { level = 'red'; since = a.since; }
-      out[id] = { level: level, since: since, full: a ? a.full : true, alert: !!a, alertSince: a ? a.since : 0, th: th };
+      else { level = S.unknownLevel || 'orange'; since = a.since; }
+      out[id] = { level: level, since: since, full: a ? a.full : true, whole: a ? !!a.whole : false, alert: !!a, alertSince: a ? a.since : 0, th: th };
     });
     Object.keys(TS).forEach(function (k) { if (now - TS[k].seen > 60000) delete TS[k]; });
     return out;
   }
+  // Тип загрози ПО РАЙОНАХ (режим «за типом цілей»): ціль усередині району → найближча ціль (≤ ~55 км) → в області лише один тип → «невідомо».
+  // Режим «офіційний статус»: район під тривогою залито, цілі не враховуються.
+  function classOfTrack(t) { return (t.cat === 'drone' || t.cat === 'other') ? 'drone' : 'missile'; }
+  function computeDistricts(M, thr, now) {
+    var out = {};
+    if (!RG || !S.districts) return out;
+    if (S.levelMode !== 'type') {
+      RG.list.forEach(function (g, i) {
+        var a = M.rl[g.norm];
+        if (a && RG.by[g.norm].length > 1 && a.region && g.region && a.region !== g.region) a = null;
+        if (a) out[i] = { cls: '', src: '', level: 'red', since: a.since, alert: true };
+      });
+      return out;
+    }
+    var pts = [];
+    M.tracks.forEach(function (t) {
+      if (t.advisory || t.status === 'stale') return;
+      var p = predict(t, now), xy = project(p.lat, p.lon);
+      pts.push({ x: xy[0], y: xy[1], cls: classOfTrack(t) });
+    });
+    var inside = {};
+    pts.forEach(function (p) {
+      for (var i = 0; i < RG.list.length; i++) {
+        var b = RG.list[i].bb;
+        if (p.x < b[0] || p.x > b[2] || p.y < b[1] || p.y > b[3]) continue;
+        if (pipRings(p.x, p.y, RG.list[i].r)) { (inside[i] || (inside[i] = {}))[p.cls] = true; break; }
+      }
+    });
+    var NEAR = 40;                                         // одиниць SVG ≈ 55 км
+    RG.list.forEach(function (g, i) {
+      var a = M.rl[g.norm], ins = inside[i];
+      if (a && RG.by[g.norm].length > 1 && a.region && g.region && a.region !== g.region) a = null;
+      if (!a && !(ins && S.threatZones)) return;
+      var cls = '', src = '';
+      if (ins) { cls = ins.missile ? 'missile' : 'drone'; src = 'inside'; }
+      else {
+        var best = null, bd = NEAR;
+        pts.forEach(function (p) {
+          var dx = Math.max(g.bb[0] - p.x, 0, p.x - g.bb[2]), dy = Math.max(g.bb[1] - p.y, 0, p.y - g.bb[3]), d = Math.sqrt(dx * dx + dy * dy);
+          if (d < bd) { bd = d; best = p; }
+        });
+        if (best) { cls = best.cls; src = 'near'; }
+        else {
+          var rid = (a && a.region) || g.region, t = rid && thr[rid];
+          if (t && !!t.missile !== !!t.drone) { cls = t.missile ? 'missile' : 'drone'; src = 'oblast'; }   // в області лише один тип: він і є
+        }
+      }
+      var level = (cls === 'missile' ? 'red' : (cls === 'drone' ? 'yellow' : (S.unknownLevel || 'orange'))), since;
+      if (cls) { var k = 'd' + i + '|' + cls, f = TS[k] || (TS[k] = { t0: now }); f.seen = now; since = f.t0; }
+      else since = a ? a.since : now;
+      out[i] = { cls: cls, src: src, level: level, since: since, alert: !!a };
+    });
+    return out;
+  }
   function buildModel(now) {
-    var M = { state: dataState(now), counts: {}, tracks: [], approx: [], regions: {}, rl: {}, asOf: 0, nearest: null, alertsFrom: null };
+    var M = { state: dataState(now), counts: {}, tracks: [], approx: [], regions: {}, rl: {}, dist: {}, asOf: 0, nearest: null, alertsFrom: null };
     CATS.forEach(function (c) { M.counts[c] = 0; });
     M.asOf = Math.max(D.nt ? (D.nt.server || D.ok.nt) : 0, D.ok.na, D.ok.ub, D.ok.alt);
     if (M.state === 'off' || M.state === 'loading') return M;
@@ -946,6 +1026,7 @@ createApp: function (domEl) {
     }
     if (S.cats.ad) adRegions(now).forEach(function (id) { M.counts.ad += 1; M.approx.push({ region: id, cat: 'ad', icon: 'shield', n: 1, key: 'ad:' + id }); });
     M.regions = composeRegions(official, thr, now);
+    M.dist = computeDistricts(M, thr, now);
     var P = placeObj();
     if (P) {
       M.tracks.forEach(function (t) {
@@ -995,7 +1076,7 @@ createApp: function (domEl) {
     Object.keys(M.regions).forEach(function (id) {
       var n = M.regions[id], o = RS.prev[id]; RS.miss[id] = 0;
       if (n.alert && !(o && o.a)) ev.push({ id: id, kind: 'alert', th: n.th, level: 'red', since: n.alertSince });
-      if (n.th && (!o || !o.th || (o.th === 'drone' && n.th === 'missile'))) ev.push({ id: id, kind: 'threat', th: n.th, level: n.level, since: n.since });
+      if (n.th && (n.alert || S.threatZones) && (!o || !o.th || (o.th === 'drone' && n.th === 'missile'))) ev.push({ id: id, kind: 'threat', th: n.th, level: n.level, since: n.since });
       RS.prev[id] = { a: n.alert, th: n.th };
     });
     Object.keys(RS.prev).forEach(function (id) {
@@ -1159,21 +1240,6 @@ createApp: function (domEl) {
     if (WS.sock && WS.state === 'live' && now - WS.last > 90000) { try { WS.sock.close(); } catch (e) { } }
     if (wsLive(now) && now - WS.touched > 15000) { WS.touched = now; run('mkdir -p ' + TMP + '; touch ' + TMP + '/ws.live'); }
   }
-  // Klymenko / JAAM через Ubilling (?source=…): опитуємо власним таймером лише коли їх обрано
-  var altBusy = false;
-  function altFetch(now) {
-    var src = S.alertsSource;
-    if ((src !== 'klimenko' && src !== 'jaam') || altBusy || typeof domEl.__run !== 'function' || now - D.ok.alt < 9000) return;
-    altBusy = true;
-    run('/usr/bin/curl -s --compressed -m 8 -A UkraineAlertWidget/4.0 ' + shq('https://ubilling.net.ua/aerialalerts/?source=' + src), function (a, b) {
-      altBusy = false;
-      var out = typeof b === 'string' ? b : (typeof a === 'string' ? a : ''), j, n;
-      try { j = JSON.parse(out); n = normUbilling(j); } catch (e) { n = null; }
-      if (!n) { D.err.alt = out ? 'bad format' : 'offline'; return; }
-      D.alt = n; D.altSrc = src; D.ok.alt = now_(); D.err.alt = '';
-    });
-  }
-
   // --------------------------------------------------------------------- DOM
   var api = {};
   var root = domEl.querySelector('.uaw');
@@ -1257,30 +1323,30 @@ createApp: function (domEl) {
 
   // --- малювання
   function drawRegions(M, now) {
-    var useR = !!(RG && S.districts), matched = {};
+    var useR = !!(RG && S.districts), matched = {}, miss = {};
     if (useR) {
       if (rgDirty) buildRaionLayer();
+      Object.keys(M.rl).forEach(function (n) { if (!RG.by[n] && M.rl[n].region) miss[M.rl[n].region] = 1; });   // назви районів без полігона
       RG.list.forEach(function (g, i) {
-        var a = M.rl[g.norm], f = '';
-        // назва + область із джерела тривог — головне; область полігона (за центроїдом) лише розрізняє однойменні райони
-        var same = RG.by[g.norm] && RG.by[g.norm].length > 1;
-        if (a && !(same && a.region && g.region && a.region !== g.region)) {
-          var rid = a.region || g.region, rs = M.regions[rid];
-          if (!(rs && rs.full)) { f = alertColor(rs ? rs.level : a.level, (now - a.since) / 60000); matched[rid] = 1; }
+        var d = M.dist[i], f = '', al = false;
+        if (d) {
+          var a = M.rl[g.norm], rid = (d.alert && a && a.region) || g.region, rs = M.regions[rid];
+          if (!(rs && rs.whole)) { f = alertColor(d.level, (now - d.since) / 60000); matched[rid] = 1; al = d.alert; }
         }
         if (rgFill[i] !== f) { rgEls[i].style.fill = f; rgFill[i] = f; }
+        if (rgEls[i].__al !== al) { rgEls[i].classList.toggle('al', al); rgEls[i].__al = al; }
       });
     }
     Object.keys(regionEls).forEach(function (id) {
       var st = M.regions[id], fill = '';
       if (st) {
         var col = alertColor(st.level, (now - st.since) / 60000);
-        if (st.full) fill = col;
-        else if (useR && matched[id]) fill = '';                 // підсвітимо лише райони
-        else fill = S.partial ? pattern(id, col) : col;          // запобіжник: райони не збіглися → штриховка, а не «тиша»
+        if (useR && matched[id] && !st.whole && !miss[id]) fill = '';      // райони підсвічені окремо
+        else if (st.full) fill = col;
+        else fill = S.partial ? pattern(id, col) : col;                    // запобіжник: райони не знайдено → штриховка, а не «тиша»
       }
       if (fillCache[id] !== fill) { regionEls[id].style.fill = fill; fillCache[id] = fill; }
-      var al = !!(st && st.alert); if (alCache[id] !== al) { regionEls[id].classList.toggle('al', al); alCache[id] = al; }
+      var al2 = !!(st && st.alert); if (alCache[id] !== al2) { regionEls[id].classList.toggle('al', al2); alCache[id] = al2; }
     });
     var home = homeId();
     sync(gHomes, home && regionEls[home] ? [{ key: 'h', x: 0, y: 0, sig: home, html: '<path class="homeline" d="' + regionEls[home].getAttribute('d') + '"/>' }] : []);
@@ -1336,14 +1402,22 @@ createApp: function (domEl) {
   function drawPcard(M, now) {
     var el = $('.pcard'), P = placeObj(), home = homeId(), off = M.state === 'off' || M.state === 'loading', h = '';
     if (P || home) {
-      var st = M.regions[home], alertOn = !!(st && st.alert), th = st ? st.th : '', since = st ? st.since : 0, txt, col;
-      if (P && RG) { var ri = myRaion(); if (ri >= 0) alertOn = !!(M.rl[RG.list[ri].norm] || (st && st.alert && st.full)); }
+      var st = M.regions[home], alertOn = !!(st && st.alert), th = st ? st.th : '', since = st ? st.since : 0, lvl = st ? st.level : 'red', txt, col;
+      if (P && RG) {
+        var ri = myRaion();
+        if (ri >= 0) {
+          alertOn = !!(M.rl[RG.list[ri].norm] || (st && st.alert && st.full));
+          var dd = M.dist[ri];
+          if (dd) { th = dd.cls; since = dd.since; lvl = dd.level; } else th = '';          // тип саме за моїм районом
+        }
+      }
       if (off) { txt = tr('noData'); col = '#8E8E93'; }
-      else if (!st || (!alertOn && !th)) { txt = tr('calm'); col = '#32D74B'; }
+      else if (!alertOn && !th) { txt = tr('calm'); col = '#32D74B'; }
       else {
-        txt = alertOn ? tr('red') + (th ? ' · ' + tr(th === 'missile' ? 'thMissile' : 'thDrone') : '') : tr(th === 'missile' ? 'nMissile' : 'nDrone');
+        var thL = th ? tr(th === 'missile' ? 'thMissile' : 'thDrone') : '';
+        txt = alertOn ? tr('red') + (thL ? ' · ' + thL : '') : tr(th === 'missile' ? 'nMissile' : 'nDrone');
         if (since) txt += ' · ' + fmtDur(now - since).replace(/ /g, '\u00a0');
-        col = (st.level === 'yellow') ? '#FFD60A' : '#FF453A';
+        col = lvl === 'yellow' ? '#FFD60A' : (lvl === 'orange' ? '#FF9F0A' : '#FF453A');
       }
       h = '<b>' + esc(P ? P.name : regName(home)) + '</b><div class="st"><i class="sd" style="--hc:' + col + '"></i><span>' + esc(txt) + '</span></div>';
       if (P && !off) {
@@ -1411,7 +1485,8 @@ createApp: function (domEl) {
   function srcStatus() {
     function one(name, k) { return '<b>' + name + '</b>: ' + (D.err[k] ? tr('error') + ' (' + esc(D.err[k]) + ')' : (D.ok[k] ? tr('ok') : '…')); }
     var st = WS.state === 'live' ? tr('sLive') : (WS.state === 'off' ? tr('sOff') : tr('sRetry'));
-    return one('NEPTUN', 'nt') + ' &nbsp; ' + one('alerts', 'na') + ' &nbsp; ' + one('messages', 'nm') + '<br>' + one('Ubilling', 'ub') +
+    function cnt(k) { return fresh(k, now_()) && D[k] && D[k].regions ? tr('nReg', { n: Object.keys(D[k].regions).length }) : '–'; }
+    return '<b>' + tr('official') + '</b>: NEPTUN ' + cnt('na') + ', Ubilling ' + cnt('ub') + '<br>' + one('NEPTUN', 'nt') + ' &nbsp; ' + one('alerts', 'na') + ' &nbsp; ' + one('messages', 'nm') + '<br>' + one('Ubilling', 'ub') +
            ' &nbsp; <b>' + tr('stream') + '</b>: ' + st + (WS.state === 'live' ? ' (' + tr('frameAgo', { n: Math.max(0, Math.round((now_() - WS.last) / 1000)) }) + ')' : '') + ' &nbsp; <b>districts</b>: ' + (RG ? RG.list.length : '…');
   }
   function settingsHTML() {
@@ -1423,11 +1498,11 @@ createApp: function (domEl) {
       h += row(tr('lang'), segH('S', 'lang', [['en', 'English'], ['uk', 'Українська']], S.lang)) +
            row(tr('appearance'), segH('S', 'appearance', [['dark', tr('dark')], ['light', tr('light')], ['auto', tr('auto')]], S.appearance)) +
            row(tr('palette'), segH('S', 'palette', [['ember', tr('ember')], ['classic', tr('classic')]], S.palette)) +
-           row(tr('levelMode'), segH('S', 'levelMode', [['type', tr('byType')], ['red', tr('allRed')]], S.levelMode)) + '<div class="hint" style="margin:-2px 0 4px">' + tr('levelHint') + '</div>' +
+           row(tr('levelMode'), segH('S', 'levelMode', [['status', tr('allRed')], ['type', tr('byType')]], S.levelMode)) + row(tr('unknownLevel'), segH('S', 'unknownLevel', [['orange', tr('orange')], ['red', tr('redC')], ['yellow', tr('yellowC')]], S.unknownLevel)) + '<div class="hint" style="margin:-2px 0 4px">' + tr('levelHint') + '</div>' +
            row(tr('darkest'), segH('S', 'darkestAfterMin', [[60, '1 ' + tr('h')], [180, '3 ' + tr('h')], [360, '6 ' + tr('h')], [720, '12 ' + tr('h')]], S.darkestAfterMin)) +
            row(tr('targets'), '<div class="chips">' + chips + '</div>') +
            row(tr('size'), segH('S', 'size', [[0.8, '80%'], [1, '100%'], [1.2, '120%'], [1.4, '140%']], S.size)) +
-           '<div class="togs">' + togH('districts', tr('tDistricts')) + togH('partial', tr('tPartial')) + togH('course', tr('tCourse')) + togH('ticker', tr('tTicker')) + togH('compact', tr('tCompact')) + '</div>' +
+           '<div class="togs">' + togH('districts', tr('tDistricts')) + togH('threatZones', tr('tThreatZones')) + togH('partial', tr('tPartial')) + togH('course', tr('tCourse')) + togH('ticker', tr('tTicker')) + togH('compact', tr('tCompact')) + '</div>' +
            row(tr('speed'), segH('S', 'tickerSpeed', [[0.7, tr('slow')], [1, tr('normal')], [1.4, tr('fast')]], S.tickerSpeed));
     } else if (ui.tab === 'data') {
       h += row(tr('src'), cycH('src', SRC_LABEL[S.alertsSource] || 'Auto')) +
@@ -1540,7 +1615,7 @@ createApp: function (domEl) {
   if (window.__uawTimer) clearInterval(window.__uawTimer);
   window.__uawTimer = setInterval(function () {
     try {
-      var nw = now_(); wsTick(nw); altFetch(nw); redraw(nw);
+      var nw = now_(); wsTick(nw); redraw(nw);
       if (ui.panel === 'settings' && ui.tab === 'data') { var h = $('.panel .hint'); if (h) setHTML(h, srcStatus()); }
       if (ui.panel === 'history' && hSig !== HIST.length + ':' + (HIST[0] ? HIST[0].id : '')) drawPanel(true);
     } catch (e) { console.log('[uaw] tick', e); }
@@ -1556,6 +1631,6 @@ createApp: function (domEl) {
       } catch (e) { console.log('[uaw] update', e); }
     },
     _debug: { D: D, S: function () { return S; }, ui: ui, buildModel: buildModel, parseOutput: parseOutput, project: project, regionId: regionId, predict: predict,
-              alertColor: alertColor, HIST: function () { return HIST; }, RG: function () { return RG; }, normRaion: normRaion, evaluateNotify: evaluateNotify, N: N, feedItems: feedItems, deliver: deliver, WS: WS, wsFrame: wsFrame, wsLive: wsLive, soundCmd: soundCmd, makeWav: makeWav, adRegions: adRegions, normUbilling: normUbilling, regionsInText: regionsInText }
+              alertColor: alertColor, HIST: function () { return HIST; }, RG: function () { return RG; }, normRaion: normRaion, evaluateNotify: evaluateNotify, N: N, feedItems: feedItems, deliver: deliver, WS: WS, wsFrame: wsFrame, wsLive: wsLive, soundCmd: soundCmd, makeWav: makeWav, adRegions: adRegions, mergeOfficial: mergeOfficial, normUbilling: normUbilling, regionsInText: regionsInText }
   };
 }
